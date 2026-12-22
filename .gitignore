@@ -1,0 +1,37 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Build / Packaging
+build/
+dist/
+*.app
+*.dmg
+
+# Secrets & Environment (절대 Git에 포함하지 않음)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.*
+*api_key*
+*apikey*
+
+# Local user data & cache
+.cache/
+cache/
+presets/
+settings.json
+glossary.json
+*.raw.srt
+
+# macOS
+.DS_Store
+
+# Local reference analysis notes (do not publish)
+APP_ARCHITECTURE.md
