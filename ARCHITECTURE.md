@@ -129,7 +129,7 @@ class SubtitleProfile(BaseModel):
 ## 4. 프로젝트 디렉터리 구조
 
 ```text
-/Users/applemac/project/
+fcp-subtitler/
 ├── GEMINI.md                     # AI 에이전트/개발자 가이드라인
 ├── PRD.md                        # 제품 요구사항 정의서
 ├── TECH_STACK.md                 # 기술 스택 및 선정 근거

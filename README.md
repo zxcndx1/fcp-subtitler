@@ -56,7 +56,7 @@ Apple Silicon 가속을 사용할 수 없는 Intel 기반 Mac에서도 **발열�
 ## 개발 환경 실행
 
 ```bash
-git clone https://github.com/<your-username>/fcp-subtitler.git
+git clone https://github.com/zxcndx1/fcp-subtitler.git
 cd fcp-subtitler
 
 # Git 커밋 전 시크릿 검사 훅 활성화
