@@ -101,3 +101,41 @@ def test_proofread_batch_failure_falls_back_to_original() -> None:
     assert [s.text for s in updated] == ["원본 텍스트 1", "원본 텍스트 2"]
     assert len(warnings) == 1
     assert "원본 텍스트 유지" in warnings[0]
+
+
+def test_proofread_503_fast_fallback_skips_retries() -> None:
+    segments = [
+        SubtitleSegment(id=1, start_ms=0, end_ms=1000, text="원본 A"),
+        SubtitleSegment(id=2, start_ms=1100, end_ms=2100, text="원본 B"),
+    ]
+    client = _FakeGeminiClient([RuntimeError("503 UNAVAILABLE: high demand")])
+    profile = SubtitleProfile(batch_size=50)
+
+    updated, warnings = proofread_segments(segments, profile, client=client, max_retries=2)
+    # 503 혼잡 오류는 재시도 없이 1회 호출 후 즉시 원본으로 폴백해야 함
+    assert len(client.calls) == 1
+    assert [s.text for s in updated] == ["원본 A", "원본 B"]
+    assert any("응답 지연/혼잡" in w for w in warnings)
+
+
+def test_proofread_consecutive_timeouts_short_circuit_remaining_batches() -> None:
+    segments = [
+        SubtitleSegment(id=i, start_ms=i * 1000, end_ms=i * 1000 + 800, text=f"세그먼트 {i}")
+        for i in range(1, 36)
+    ]
+    # batch_size=10 → 총 4개 배치. 1~2배치 연속 타임아웃 시 3~4배치는 호출 없이 즉시 폴백
+    client = _FakeGeminiClient(
+        [
+            TimeoutError("request timed out"),
+            RuntimeError("503 UNAVAILABLE"),
+            RuntimeError("should not be called"),
+            RuntimeError("should not be called"),
+        ]
+    )
+    profile = SubtitleProfile(batch_size=10)
+
+    updated, warnings = proofread_segments(segments, profile, client=client, max_retries=2)
+    assert len(client.calls) == 2
+    assert len(updated) == 35
+    assert [s.text for s in updated] == [s.text for s in segments]
+    assert any("남은 배치(3~4/4)" in w for w in warnings)

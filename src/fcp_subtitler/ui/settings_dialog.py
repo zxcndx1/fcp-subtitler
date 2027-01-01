@@ -229,6 +229,18 @@ class SettingsDialog(QDialog):
         self.gemini_model_combo.addItems(GEMINI_MODEL_PRESETS)
         api_form.addRow("Gemini 모델:", self.gemini_model_combo)
 
+        self.gemini_timeout_spin = QSpinBox()
+        self.gemini_timeout_spin.setRange(10, 180)
+        self.gemini_timeout_spin.setSingleStep(5)
+        self.gemini_timeout_spin.setSuffix(" 초")
+        self.gemini_timeout_spin.setToolTip(
+            "응답 지연이나 서버 혼잡(503) 시 지정 시간 후 재시도 없이 원본 자막으로 빠르게 폴백합니다."
+        )
+        api_form.addRow(
+            "Gemini 타임아웃:",
+            wrap_with_apple_stepper(self.gemini_timeout_spin, min_input_width=96),
+        )
+
         layout.addWidget(api_group)
 
         sys_group = QGroupBox("FFmpeg 및 로컬 STT 캐시")
@@ -282,6 +294,7 @@ class SettingsDialog(QDialog):
         self.gemini_key_input.setText(self._secret_store.get_gemini_api_key())
         self.groq_model_combo.setCurrentText(profile.groq_model)
         self.gemini_model_combo.setCurrentText(profile.gemini_model)
+        self.gemini_timeout_spin.setValue(profile.gemini_timeout_sec)
 
         self.ffmpeg_path_input.setText(profile.ffmpeg_path)
         self._update_ffmpeg_status(profile.ffmpeg_path)
@@ -442,6 +455,7 @@ class SettingsDialog(QDialog):
                 "save_fcpxml": self.save_fcpxml_check.isChecked(),
                 "groq_model": self.groq_model_combo.currentText().strip() or "whisper-large-v3-turbo",
                 "gemini_model": self.gemini_model_combo.currentText().strip() or "gemini-3.8-flash",
+                "gemini_timeout_sec": self.gemini_timeout_spin.value(),
                 "ffmpeg_path": self.ffmpeg_path_input.text().strip(),
                 "use_cache": self.use_cache_check.isChecked(),
             }

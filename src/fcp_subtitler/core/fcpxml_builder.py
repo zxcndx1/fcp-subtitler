@@ -98,8 +98,13 @@ def build_fcpxml(
     style: MotiStyle | None = None,
     width: int = 1920,
     height: int = 1080,
+    override_template_style: bool = False,
 ) -> str:
-    """자막 세그먼트와 `.moti` 스타일을 바탕으로 Final Cut Pro 1.11 호환 FCPXML을 생성한다."""
+    """자막 세그먼트와 `.moti` 템플릿을 바탕으로 Final Cut Pro 1.11 호환 FCPXML을 생성한다.
+
+    커스텀 `.moti` 템플릿이 선택된 경우 기본적으로 `<text-style-def>`를 생략해
+    템플릿 원본의 폰트·크기·색상·외곽선·그림자·정렬을 그대로 유지한다.
+    """
     resolved_fps = fps if fps in FPS_RATIONAL_MAP else "30"
     num, denom = _get_rational(resolved_fps)
     format_name = FPS_FORMAT_NAME_MAP[resolved_fps]
@@ -202,6 +207,11 @@ def build_fcpxml(
             },
         )
         text_el = ET.SubElement(title, "text")
+        should_emit_style = (template is None) or override_template_style
+        if not should_emit_style:
+            text_el.text = seg.text
+            continue
+
         run_el = ET.SubElement(text_el, "text-style", {"ref": style_id})
         run_el.text = seg.text
 
@@ -237,6 +247,7 @@ def write_fcpxml(
     fps: str = "30",
     template: MotiTemplateInfo | None = None,
     style: MotiStyle | None = None,
+    override_template_style: bool = False,
 ) -> Path:
     """FCPXML 문자열을 UTF-8 파일로 저장하고 경로를 반환한다."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -246,6 +257,7 @@ def write_fcpxml(
         fps=fps,
         template=template,
         style=style,
+        override_template_style=override_template_style,
     )
     output_path.write_text(xml_content, encoding="utf-8")
     return output_path

@@ -163,17 +163,33 @@ def test_build_and_write_fcpxml_valid_xml(tmp_path: Path) -> None:
     titles = root.findall(".//gap/title")
     assert len(titles) == 2
     assert titles[0].attrib["lane"] == "1"
-    assert titles[1].find("./text/text-style").text == "두 번째 자막\n둘째 줄"
+    # 커스텀 .moti 템플릿은 원본 폰트·크기·포맷을 유지하기 위해 <text-style-def>를 덮어쓰지 않음
+    assert titles[1].find("./text").text == "두 번째 자막\n둘째 줄"
+    assert titles[0].find("./text-style-def") is None
 
-    style_el = titles[0].find("./text-style-def/text-style")
+    # 명시적 override_template_style=True일 때만 파싱된 스타일을 <text-style-def>로 출력
+    override_xml = build_fcpxml(
+        segments,
+        project_name="override",
+        fps="29.97",
+        template=tpl,
+        style=style,
+        override_template_style=True,
+    )
+    override_root = ET.fromstring(override_xml.replace("<!DOCTYPE fcpxml>\n", ""))
+    override_titles = override_root.findall(".//gap/title")
+    assert override_titles[1].find("./text/text-style").text == "두 번째 자막\n둘째 줄"
+    style_el = override_titles[0].find("./text-style-def/text-style")
     assert style_el is not None
     assert style_el.attrib["font"] == "S-CoreDream-4Regular"
     assert style_el.attrib["strokeWidth"] == "3.00"
     assert "shadowOffset" in style_el.attrib
 
-    # 템플릿 미지정 시 Basic Title 폴백 검증
+    # 템플릿 미지정 시 Basic Title 폴백 및 기본 <text-style-def> 출력 검증
     fallback_xml = build_fcpxml(segments, project_name="fallback", fps="30")
     assert DEFAULT_BASIC_TITLE_UID in fallback_xml
+    fallback_root = ET.fromstring(fallback_xml.replace("<!DOCTYPE fcpxml>\n", ""))
+    assert fallback_root.find(".//gap/title/text-style-def/text-style") is not None
 
 
 @pytest.mark.parametrize(

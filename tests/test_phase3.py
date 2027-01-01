@@ -113,8 +113,8 @@ def test_reexport_from_segments_applies_rules_and_template_without_api(tmp_path:
     assert len(res.segments) == 7
     assert "." not in res.srt_path.read_text(encoding="utf-8")
     fcpxml_text = res.fcpxml_path.read_text(encoding="utf-8")
-    assert "AppleSDGothicNeo-Bold" in fcpxml_text
     assert "CustomTitle" in fcpxml_text
+    assert "<text-style-def" not in fcpxml_text
 
     # 인라인 편집 저장(apply_split=False)은 텍스트를 그대로 유지해야 함
     edited = [SubtitleSegment(id=1, start_ms=0, end_ms=2000, text="직접 수정함.")]

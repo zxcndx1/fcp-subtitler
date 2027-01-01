@@ -83,20 +83,61 @@ def _parse_batch_response(response: Any) -> ProofreadBatchResponse:
     return ProofreadBatchResponse.model_validate_json(text)
 
 
+_FAST_FALLBACK_KEYWORDS = (
+    "503",
+    "unavailable",
+    "high demand",
+    "overloaded",
+    "429",
+    "resource_exhausted",
+    "rate limit",
+    "quota",
+    "timeout",
+    "timed out",
+    "deadline",
+    "504",
+)
+
+
+def _is_fast_fallback_error(exc: Exception) -> bool:
+    """서버 혼잡(503), 할당량 초과(429), 타임아웃 등 즉시 폴백해야 할 오류인지 판별한다."""
+    if isinstance(exc, TimeoutError):
+        return True
+    status_code = getattr(exc, "code", None)
+    if status_code in (429, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(keyword in msg for keyword in _FAST_FALLBACK_KEYWORDS)
+
+
+def _build_gemini_client(api_key: str, timeout_sec: int) -> genai.Client:
+    """요청 타임아웃을 적용하고 SDK 내부 장기 재시도를 끈 Gemini 클라이언트를 생성한다."""
+    timeout_ms = max(5, int(timeout_sec)) * 1000
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=timeout_ms,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+
+
 def proofread_segments(
     segments: list[SubtitleSegment],
     profile: SubtitleProfile,
     glossary: list[GlossaryEntry] | None = None,
     api_key: str = "",
     client: Any = None,
-    max_retries: int = 2,
+    max_retries: int = 1,
+    consecutive_fast_fallback_limit: int = 2,
     progress_cb: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[list[SubtitleSegment], list[str]]:
     """세그먼트 목록을 배치 단위로 Gemini에 보내 교정하고 `(updated_segments, warnings)`를 반환한다.
 
     모든 `start_ms` / `end_ms` / `words` 타임스탬프는 불변으로 유지하며,
-    누락·오류 발생 시 해당 세그먼트만 원본 텍스트로 안전하게 폴백한다.
+    응답 지연(타임아웃)·서버 혼잡(503)·할당량 초과(429) 시 재시도를 생략하고
+    원본 텍스트로 빠르게 폴백한다.
     """
     if not segments:
         return [], []
@@ -104,13 +145,17 @@ def proofread_segments(
     if not api_key and client is None:
         raise ValueError("GEMINI_API_KEY가 설정되어 있지 않습니다.")
 
-    gemini_client = client or genai.Client(api_key=api_key)
+    gemini_client = client or _build_gemini_client(
+        api_key=api_key,
+        timeout_sec=profile.gemini_timeout_sec,
+    )
     system_instruction = build_system_instruction(profile, glossary or [])
     batch_size = max(10, int(profile.batch_size))
     warnings: list[str] = []
     updated: list[SubtitleSegment] = []
 
     total_batches = (len(segments) + batch_size - 1) // batch_size
+    consecutive_fast_fallbacks = 0
 
     for batch_idx in range(total_batches):
         if cancel_check and cancel_check():
@@ -118,6 +163,20 @@ def proofread_segments(
         start_i = batch_idx * batch_size
         end_i = min(len(segments), start_i + batch_size)
         batch = segments[start_i:end_i]
+
+        if consecutive_fast_fallbacks >= consecutive_fast_fallback_limit:
+            for seg in segments[start_i:]:
+                raw_text = seg.raw_text if seg.raw_text is not None else seg.text
+                updated.append(seg.model_copy(update={"text": seg.text, "raw_text": raw_text}))
+            msg = (
+                f"Gemini 응답 지연/서버 혼잡이 연속 발생해 남은 배치"
+                f"({batch_idx + 1}~{total_batches}/{total_batches})를 원본 텍스트로 빠르게 폴백했습니다."
+            )
+            warnings.append(msg)
+            if progress_cb:
+                progress_cb(total_batches, total_batches, msg)
+            break
+
         prev_context = [seg.text for seg in segments[max(0, start_i - 4) : start_i]]
 
         if progress_cb:
@@ -135,8 +194,11 @@ def proofread_segments(
 
         corrected_map: dict[int, str] = {}
         last_error: Exception | None = None
+        fast_fallback_triggered = False
 
         for attempt in range(max_retries + 1):
+            if cancel_check and cancel_check():
+                raise InterruptedError("사용자가 작업을 취소했습니다.")
             try:
                 config = types.GenerateContentConfig(
                     system_instruction=system_instruction,
@@ -154,10 +216,27 @@ def proofread_segments(
                 break
             except Exception as exc:
                 last_error = exc
+                if _is_fast_fallback_error(exc):
+                    fast_fallback_triggered = True
+                    break
                 if attempt < max_retries:
-                    time.sleep(1.5 * (attempt + 1))
+                    time.sleep(1.0 * (attempt + 1))
 
-        if not corrected_map and last_error is not None:
+        if corrected_map:
+            consecutive_fast_fallbacks = 0
+        elif fast_fallback_triggered and last_error is not None:
+            consecutive_fast_fallbacks += 1
+            if progress_cb:
+                progress_cb(
+                    batch_idx + 1,
+                    total_batches,
+                    f"Gemini 지연/혼잡 — 배치 {batch_idx + 1}/{total_batches} 원본으로 빠르게 폴백",
+                )
+            warnings.append(
+                f"배치 {batch_idx + 1}/{total_batches} 응답 지연/혼잡으로 원본 텍스트 유지: {last_error}"
+            )
+        elif last_error is not None:
+            consecutive_fast_fallbacks = 0
             warnings.append(
                 f"배치 {batch_idx + 1}/{total_batches} 교정 실패로 원본 텍스트 유지: {last_error}"
             )

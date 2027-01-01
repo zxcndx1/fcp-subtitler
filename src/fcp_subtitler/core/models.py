@@ -118,6 +118,7 @@ class SubtitleProfile(BaseModel):
     # API 모델 및 시스템 옵션
     groq_model: str = "whisper-large-v3-turbo"
     gemini_model: str = "gemini-3.8-flash"
+    gemini_timeout_sec: int = 30
     batch_size: int = 60
     ffmpeg_path: str = ""
     use_cache: bool = True

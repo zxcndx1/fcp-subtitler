@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from google import genai
+from google.genai import types
 from groq import Groq
 
 from fcp_subtitler.core.audio import detect_fps, find_ffmpeg, find_ffprobe, prepare_audio_for_groq
@@ -190,7 +191,13 @@ def test_gemini_connection(api_key: str, model: str = "gemini-3.8-flash") -> tup
     if not key:
         return False, "GEMINI_API_KEY가 비어 있습니다."
     try:
-        client = genai.Client(api_key=key)
+        client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(
+                timeout=15_000,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
         response = client.models.generate_content(model=model, contents="ok")
         if getattr(response, "text", None) is not None:
             return True, f"연결 성공 ({model})"
