@@ -31,8 +31,9 @@ from PySide6.QtWidgets import (
 from fcp_subtitler.core.audio import find_ffmpeg
 from fcp_subtitler.core.models import GlossaryEntry, SubtitleProfile
 from fcp_subtitler.core.settings import SecretStore, SettingsStore
+from fcp_subtitler.core.stt_tinyasr import find_tinyasr_library, is_tinyasr_model_ready
 from fcp_subtitler.ui.theme import wrap_with_apple_stepper
-from fcp_subtitler.ui.worker import ApiTestWorker, ModelListWorker
+from fcp_subtitler.ui.worker import ApiTestWorker, ModelListWorker, TinyAsrDownloadWorker
 
 GROQ_MODEL_PRESETS = ["whisper-large-v3-turbo", "whisper-large-v3"]
 GEMINI_MODEL_PRESETS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro"]
@@ -57,6 +58,7 @@ class SettingsDialog(QDialog):
         self._secret_store = secret_store
         self._api_worker: ApiTestWorker | None = None
         self._model_worker: ModelListWorker | None = None
+        self._tinyasr_worker: TinyAsrDownloadWorker | None = None
 
         self._build_ui()
         self._load_values(profile, glossary)
@@ -267,6 +269,23 @@ class SettingsDialog(QDialog):
         cache_row.addWidget(clear_cache_btn)
         sys_form.addRow("", cache_row)
 
+        tiny_row = QHBoxLayout()
+        self.tinyasr_status_label = QLabel("")
+        self.tinyasr_dl_btn = QPushButton("한국어 모델 다운로드")
+        self.tinyasr_dl_btn.clicked.connect(self._download_tinyasr_ko)
+        tiny_row.addWidget(self.tinyasr_status_label, 1)
+        tiny_row.addWidget(self.tinyasr_dl_btn)
+        sys_form.addRow("TinyASR 오프라인:", tiny_row)
+
+        self.tinyasr_threads_spin = QSpinBox()
+        self.tinyasr_threads_spin.setRange(1, 8)
+        self.tinyasr_threads_spin.setSingleStep(1)
+        self.tinyasr_threads_spin.setSuffix(" 스레드")
+        sys_form.addRow(
+            "TinyASR CPU:",
+            wrap_with_apple_stepper(self.tinyasr_threads_spin, min_input_width=96),
+        )
+
         layout.addWidget(sys_group)
         layout.addStretch(1)
         return tab
@@ -299,6 +318,8 @@ class SettingsDialog(QDialog):
         self.ffmpeg_path_input.setText(profile.ffmpeg_path)
         self._update_ffmpeg_status(profile.ffmpeg_path)
         self.use_cache_check.setChecked(profile.use_cache)
+        self.tinyasr_threads_spin.setValue(profile.tinyasr_threads)
+        self._update_tinyasr_status()
 
     def _append_glossary_row(self, source: str, target: str, note: str) -> None:
         row = self.glossary_table.rowCount()
@@ -358,6 +379,42 @@ class SettingsDialog(QDialog):
     def _clear_cache(self) -> None:
         removed = self._settings_store.clear_cache()
         QMessageBox.information(self, "캐시 비우기", f"로컬 STT 캐시 파일 {removed}개를 삭제했습니다.")
+
+    def _update_tinyasr_status(self) -> None:
+        if find_tinyasr_library() is None:
+            self.tinyasr_status_label.setText("⚠️ 네이티브 라이브러리 없음")
+            self.tinyasr_dl_btn.setEnabled(False)
+            return
+        if is_tinyasr_model_ready(self._settings_store.paths.tinyasr_models_dir, "ko"):
+            self.tinyasr_status_label.setText("✅ 한국어 모델 준비됨 (오프라인 사용 가능)")
+            self.tinyasr_dl_btn.setText("다시 확인")
+        else:
+            self.tinyasr_status_label.setText("⬇️ 미설치 (실행 시 자동 다운로드 ~37MB)")
+            self.tinyasr_dl_btn.setText("한국어 모델 다운로드")
+        self.tinyasr_dl_btn.setEnabled(True)
+
+    def _download_tinyasr_ko(self) -> None:
+        if self._tinyasr_worker and self._tinyasr_worker.isRunning():
+            return
+        self.tinyasr_dl_btn.setEnabled(False)
+        self.tinyasr_status_label.setText("⏳ TinyASR 한국어 모델 다운로드 시작...")
+        self._tinyasr_worker = TinyAsrDownloadWorker(
+            models_dir=self._settings_store.paths.tinyasr_models_dir,
+            language="ko",
+            parent=self,
+        )
+        self._tinyasr_worker.progress.connect(
+            lambda _pct, msg: self.tinyasr_status_label.setText(f"⏳ {msg}")
+        )
+        self._tinyasr_worker.finished_download.connect(self._on_tinyasr_download_done)
+        self._tinyasr_worker.start()
+
+    def _on_tinyasr_download_done(self, ok: bool, message: str) -> None:
+        if ok:
+            self._update_tinyasr_status()
+        else:
+            self.tinyasr_status_label.setText(f"❌ {message}")
+            self.tinyasr_dl_btn.setEnabled(True)
 
     def _set_api_buttons_enabled(self, enabled: bool) -> None:
         self.groq_test_btn.setEnabled(enabled)
@@ -456,6 +513,7 @@ class SettingsDialog(QDialog):
                 "groq_model": self.groq_model_combo.currentText().strip() or "whisper-large-v3-turbo",
                 "gemini_model": self.gemini_model_combo.currentText().strip() or "gemini-3.8-flash",
                 "gemini_timeout_sec": self.gemini_timeout_spin.value(),
+                "tinyasr_threads": self.tinyasr_threads_spin.value(),
                 "ffmpeg_path": self.ffmpeg_path_input.text().strip(),
                 "use_cache": self.use_cache_check.isChecked(),
             }

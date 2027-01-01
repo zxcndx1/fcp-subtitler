@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QMouseEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QMouseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +49,11 @@ from fcp_subtitler.ui.subtitle_table import SubtitleCompareTable
 from fcp_subtitler.ui.tools_dialog import ToolsDialog
 from fcp_subtitler.ui.worker import PipelineWorker, TemplateScanWorker
 
+STT_ENGINE_OPTIONS: list[tuple[str, str]] = [
+    ("groq", "Groq Whisper (클라우드 · 최고 정확도)"),
+    ("tinyasr", "TinyASR (오프라인 · 무료 · 36MB)"),
+]
+
 LANGUAGE_OPTIONS: list[tuple[str, str]] = [
     ("ko", "한국어 (Korean)"),
     ("en", "영어 (English)"),
@@ -70,11 +76,16 @@ def build_status_summary_tooltip(profile: SubtitleProfile, template_name: str = 
     sym_flag = "O" if profile.remove_symbols else "X"
     filler_flag = "O" if profile.remove_fillers else "X"
     mode_label = MODE_KO_LABELS.get(profile.split_mode, profile.split_mode)
+    stt_label = (
+        f"TinyASR 오프라인 ({profile.tinyasr_threads}스레드)"
+        if profile.stt_engine == "tinyasr"
+        else f"Groq ({profile.groq_model})"
+    )
     return "\n".join(
         [
             f"프로세서 : {arch}",
             f"버전정보 : {__version__}",
-            f"STT 모델 : {profile.groq_model}",
+            f"STT 엔진 : {stt_label}",
             f"교정 모델 : {profile.gemini_model}",
             f"FPS : {profile.fps}",
             f"문자 일괄 지우기 : {sym_flag}",
@@ -169,7 +180,12 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
         self.setWindowTitle(f"FCP Subtitler v{__version__} — Intel Mac AI 자막 생성기")
-        self.resize(840, 760)
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(min(840, max(640, avail.width() - 40)), min(780, int(avail.height() * 0.88)))
+        else:
+            self.resize(840, 760)
 
         self._settings_store = settings_store or SettingsStore()
         self._secret_store = secret_store or SecretStore()
@@ -198,14 +214,26 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setContentsMargins(24, 20, 24, 16)
-        root.setSpacing(14)
+        outer_layout = QVBoxLayout(central)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer_layout.addWidget(self.scroll_area, 1)
+
+        content = QWidget()
+        self.scroll_area.setWidget(content)
+        root = QVBoxLayout(content)
+        root.setContentsMargins(24, 18, 24, 14)
+        root.setSpacing(12)
 
         # 헤더
         header = QLabel("Final Cut Pro AI 자막 생성")
         header.setObjectName("AppTitle")
-        sub = QLabel("Groq Whisper 초고속 STT · Gemini 문맥 교정 · 로컬 FCP 타이틀(.moti) 연동")
+        sub = QLabel("Groq Whisper · TinyASR 오프라인 STT · Gemini 문맥 교정 · 로컬 FCP 타이틀(.moti)")
         sub.setObjectName("AppSubtitle")
         root.addWidget(header)
         root.addWidget(sub)
@@ -237,6 +265,12 @@ class MainWindow(QMainWindow):
         # 핵심 옵션 폼
         form_group = QGroupBox("작업 설정")
         form = QFormLayout(form_group)
+
+        self.stt_engine_combo = QComboBox()
+        for engine_key, engine_label in STT_ENGINE_OPTIONS:
+            self.stt_engine_combo.addItem(engine_label, engine_key)
+        self.stt_engine_combo.currentIndexChanged.connect(self._on_form_option_changed)
+        form.addRow("STT 엔진:", self.stt_engine_combo)
 
         self.fps_combo = QComboBox()
         for fps in STANDARD_FPS:
@@ -335,9 +369,12 @@ class MainWindow(QMainWindow):
 
         self.result_group.setVisible(False)
         root.addWidget(self.result_group, 1)
+        root.addStretch(0)
 
-        # 하단 유틸리티 바 (설정 / 고급 도구 / 상태 요약 툴팁)
-        bottom_bar = QHBoxLayout()
+        # 하단 유틸리티 바 (스크롤 영역 밖에 고정되어 항상 잘리지 않음)
+        bottom_container = QWidget()
+        bottom_bar = QHBoxLayout(bottom_container)
+        bottom_bar.setContentsMargins(24, 8, 24, 12)
         self.settings_btn = QPushButton("설정")
         self.settings_btn.setProperty("variant", "subtle")
         self.settings_btn.clicked.connect(self.open_settings_dialog)
@@ -350,13 +387,17 @@ class MainWindow(QMainWindow):
         bottom_bar.addWidget(self.tools_btn)
         bottom_bar.addStretch(1)
         bottom_bar.addWidget(self.info_badge)
-        root.addLayout(bottom_bar)
+        outer_layout.addWidget(bottom_container)
 
     def _apply_profile_to_form(self) -> None:
+        self.stt_engine_combo.blockSignals(True)
         self.fps_combo.blockSignals(True)
         self.language_combo.blockSignals(True)
         self.template_combo.blockSignals(True)
         try:
+            eng_idx = self.stt_engine_combo.findData(self._profile.stt_engine)
+            if eng_idx >= 0:
+                self.stt_engine_combo.setCurrentIndex(eng_idx)
             self.fps_combo.setCurrentText(self._profile.fps)
             lang_idx = self.language_combo.findData(self._profile.language)
             if lang_idx >= 0:
@@ -369,6 +410,7 @@ class MainWindow(QMainWindow):
                     break
             self.template_combo.setCurrentIndex(matched)
         finally:
+            self.stt_engine_combo.blockSignals(False)
             self.fps_combo.blockSignals(False)
             self.language_combo.blockSignals(False)
             self.template_combo.blockSignals(False)
@@ -459,6 +501,7 @@ class MainWindow(QMainWindow):
     def _on_form_option_changed(self) -> None:
         self._profile = self._profile.model_copy(
             update={
+                "stt_engine": str(self.stt_engine_combo.currentData() or "groq"),
                 "fps": self.fps_combo.currentText(),
                 "language": str(self.language_combo.currentData() or "ko"),
                 "selected_template_path": str(self.template_combo.currentData() or ""),
@@ -604,6 +647,7 @@ class MainWindow(QMainWindow):
         self.open_fcpxml_btn.setEnabled(bool(result.fcpxml_path and result.fcpxml_path.is_file()))
         self.open_fcp_btn.setEnabled(bool(result.fcpxml_path and result.fcpxml_path.is_file()))
         self.result_group.setVisible(True)
+        QTimer.singleShot(0, lambda: self.scroll_area.ensureWidgetVisible(self.open_fcp_btn, 0, 24))
 
     def _on_finished(self, result: PipelineResult) -> None:
         self._restore_controls()

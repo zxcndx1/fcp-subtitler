@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 ProofreadLevel = Literal["minimal", "standard", "polish"]
 SplitMode = Literal["standard", "word", "smart", "timeline"]
+SttEngine = Literal["groq", "tinyasr"]
 ColorRGBA = tuple[float, float, float, float]
 
 
@@ -116,9 +117,12 @@ class SubtitleProfile(BaseModel):
     save_fcpxml: bool = True
 
     # API 모델 및 시스템 옵션
+    stt_engine: SttEngine = "groq"
     groq_model: str = "whisper-large-v3-turbo"
     gemini_model: str = "gemini-3.8-flash"
     gemini_timeout_sec: int = 30
+    tinyasr_threads: int = 4
+    tinyasr_beam: int = 4
     batch_size: int = 60
     ffmpeg_path: str = ""
     use_cache: bool = True

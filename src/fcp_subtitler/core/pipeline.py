@@ -26,6 +26,7 @@ from fcp_subtitler.core.moti_parser import parse_moti_style, scan_motion_templat
 from fcp_subtitler.core.settings import SecretStore, SettingsStore
 from fcp_subtitler.core.srt_builder import normalize_segments, write_srt, write_txt
 from fcp_subtitler.core.stt_groq import transcribe_with_groq
+from fcp_subtitler.core.stt_tinyasr import transcribe_with_tinyasr
 
 ProgressCallback = Callable[[int, str], None]
 CancelCheck = Callable[[], bool]
@@ -268,27 +269,51 @@ def run_pipeline(
     detected_fps = detect_fps(input_path, ffprobe_path=ffprobe_path)
     effective_fps = detected_fps or active_profile.fps
 
-    with tempfile.TemporaryDirectory(prefix="fcp_subtitler_") as tmp_dir:
+    if active_profile.stt_engine == "tinyasr":
         _check_cancelled(cancel_check)
-        emit(12, "오디오 검증 및 필요 시 경량화 중...")
-        prepared_audio = prepare_audio_for_groq(
-            input_path,
-            work_dir=Path(tmp_dir),
-            ffmpeg_path=ffmpeg_path,
-        )
 
-        _check_cancelled(cancel_check)
-        emit(25, "Groq Whisper API로 타임코드 자막 추출 중...")
-        groq_key = "" if groq_client is not None else secrets.get_groq_api_key()
-        raw_segments, from_cache = transcribe_with_groq(
-            prepared_audio,
-            api_key=groq_key,
-            model=active_profile.groq_model,
-            language=active_profile.language,
-            cache_dir=store.paths.cache_dir,
-            use_cache=active_profile.use_cache,
-            client=groq_client,
-        )
+        def on_tinyasr_progress(sub_pct: int, msg: str) -> None:
+            pct = 12 + int((sub_pct / 100.0) * 33)
+            emit(min(45, pct), msg)
+
+        try:
+            raw_segments, from_cache = transcribe_with_tinyasr(
+                input_path,
+                models_dir=store.paths.tinyasr_models_dir,
+                language=active_profile.language,
+                threads=active_profile.tinyasr_threads,
+                beam=active_profile.tinyasr_beam,
+                glossary=active_glossary,
+                ffmpeg_path=active_profile.ffmpeg_path,
+                cache_dir=store.paths.cache_dir,
+                use_cache=active_profile.use_cache,
+                progress_cb=on_tinyasr_progress,
+                cancel_check=cancel_check,
+            )
+        except InterruptedError as exc:
+            raise PipelineCancelledError(str(exc)) from exc
+    else:
+        with tempfile.TemporaryDirectory(prefix="fcp_subtitler_") as tmp_dir:
+            _check_cancelled(cancel_check)
+            emit(12, "오디오 검증 및 필요 시 경량화 중...")
+            prepared_audio = prepare_audio_for_groq(
+                input_path,
+                work_dir=Path(tmp_dir),
+                ffmpeg_path=ffmpeg_path,
+            )
+
+            _check_cancelled(cancel_check)
+            emit(25, "Groq Whisper API로 타임코드 자막 추출 중...")
+            groq_key = "" if groq_client is not None else secrets.get_groq_api_key()
+            raw_segments, from_cache = transcribe_with_groq(
+                prepared_audio,
+                api_key=groq_key,
+                model=active_profile.groq_model,
+                language=active_profile.language,
+                cache_dir=store.paths.cache_dir,
+                use_cache=active_profile.use_cache,
+                client=groq_client,
+            )
 
     if from_cache:
         emit(45, "로컬 STT 캐시에서 원본 자막을 불러왔습니다.")

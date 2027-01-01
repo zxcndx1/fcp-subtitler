@@ -17,6 +17,7 @@ from fcp_subtitler.core.pipeline import (
     test_groq_connection,
 )
 from fcp_subtitler.core.settings import SecretStore, SettingsStore
+from fcp_subtitler.core.stt_tinyasr import ensure_tinyasr_models
 
 
 class PipelineWorker(QThread):
@@ -132,3 +133,26 @@ class ModelListWorker(QThread):
         else:
             ok, models, message = fetch_gemini_models(self._api_key)
         self.finished_models.emit(self._provider, ok, models, message)
+
+
+class TinyAsrDownloadWorker(QThread):
+    """TinyASR 오프라인 모델(`.tzf`, `silero_vad.onnx`)을 백그라운드에서 다운로드한다."""
+
+    progress = Signal(int, str)
+    finished_download = Signal(bool, str)
+
+    def __init__(self, *, models_dir: Path, language: str = "ko", parent=None) -> None:
+        super().__init__(parent)
+        self._models_dir = models_dir
+        self._language = language
+
+    def run(self) -> None:
+        try:
+            asr_path, _ = ensure_tinyasr_models(
+                self._models_dir,
+                language=self._language,
+                progress_cb=lambda pct, msg: self.progress.emit(pct, msg),
+            )
+            self.finished_download.emit(True, f"모델 준비 완료: {asr_path.name}")
+        except Exception as exc:
+            self.finished_download.emit(False, f"모델 다운로드 실패: {exc}")

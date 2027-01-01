@@ -8,11 +8,12 @@ block_cipher = None
 project_root = Path(SPECPATH).parent
 src_dir = project_root / "src"
 icon_path = project_root / "packaging" / "assets" / "icon.icns"
+tinyasr_dylib = src_dir / "fcp_subtitler" / "core" / "native" / "libtinyasr.dylib"
 
 a = Analysis(
     [str(src_dir / "fcp_subtitler" / "ui" / "app.py")],
     pathex=[str(src_dir)],
-    binaries=[],
+    binaries=[(str(tinyasr_dylib), "fcp_subtitler/core/native")] if tinyasr_dylib.is_file() else [],
     datas=[
         (str(src_dir / "fcp_subtitler" / "ui" / "assets" / "icon.png"), "fcp_subtitler/ui/assets"),
         (str(src_dir / "fcp_subtitler" / "ui" / "assets" / "chevron_down.svg"), "fcp_subtitler/ui/assets"),

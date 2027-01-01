@@ -11,7 +11,8 @@ Apple Silicon 가속을 사용할 수 없는 Intel 기반 Mac에서도 **발열�
 - **Intel Mac 경량 하이브리드 구조**
   - 무거운 로컬 AI 모델(`whisper.cpp` GGML 수 GB, `PyTorch`, `CoreML`, `Electron`)을 사용하지 않습니다.
   - **Groq Whisper API**(`whisper-large-v3-turbo`)로 수 초 내 타임코드·단어 타임스탬프 추출 (SHA-256 해시 캐싱으로 재호출 방지)
-  - **Google Gemini API**(`google-genai` Structured Output)로 타임스탬프를 절대 깨뜨리지 않는 JSON(`[{id, text}]`) 문맥·오탈자·고유명사·추임새 교정
+  - **TinyASR 오프라인 엔진 선택 지원** (`dkaraush/tinyasr`, INT4 Zipformer, ~36MB 한국어 팩 온디맨드 다운로드) — API 키·할당량·인터넷 없이 Intel Mac CPU에서 로컬 전사 + 용어집 컨텍스트 바이어싱 지원
+  - **Google Gemini API**(`google-genai` Structured Output)로 타임스탬프를 절대 깨뜨리지 않는 JSON(`[{id, text}]`) 문맥·오탈자·고유명사·추임새 교정 (503/지연 시 빠른 원본 폴백)
 - **Final Cut Pro 타이틀 템플릿(`.moti`) 연동 & 원클릭 열기**
   - `~/Movies/Motion Templates.localized/Titles.localized/` 하위의 `.moti` 템플릿 자동 스캔 및 선택
   - 서체·크기·색상(영문/한국어 파라미터 키 대응)·불투명도·자간·윤곽선·그림자 XML 파싱
@@ -109,6 +110,7 @@ python3 scripts/check_secrets.py --all
 
 ## 참고 및 영감 (Acknowledgements)
 
+- 오프라인 STT 엔진은 [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) (Apache-2.0 License) C API(`libtinyasr.dylib`)와 Hugging Face `TelegramMessenger/TinyASR` 모델 팩을 사용합니다.
 - Final Cut Pro 자막 워크플로우(분할 모드 개념, 문자 일괄 지우기, `.moti` 타이틀 템플릿 연동 아이디어)는 **Whisper Auto Captions** 등 기존 도구에서 영감을 받았으며, 코드·바이너리·모델·템플릿 자산은 포함하지 않고 Intel Mac용 경량 하이브리드 구조로 **독립 구현**했습니다.
 - 앱 UI 디자인 토큰(`DESIGN.md`)은 [getdesign.md](https://getdesign.md/apple/design-md) / [VoltAgent/awesome-design-md](https://github.com/VoltAgent/awesome-design-md)의 Apple 디자인 시스템을 참고했습니다.
 

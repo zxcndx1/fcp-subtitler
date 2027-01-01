@@ -50,11 +50,16 @@ class AppPaths:
     def cache_dir(self) -> Path:
         return self.base_dir / "cache"
 
+    @property
+    def tinyasr_models_dir(self) -> Path:
+        return self.base_dir / "tinyasr_models"
+
     def ensure(self) -> None:
         """필요한 하위 디렉터리를 생성한다."""
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.presets_dir.mkdir(parents=True, exist_ok=True)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.tinyasr_models_dir.mkdir(parents=True, exist_ok=True)
 
 
 class SettingsStore:
